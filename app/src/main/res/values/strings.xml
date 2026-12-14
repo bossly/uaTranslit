@@ -30,4 +30,16 @@
     <string name="direction_lat_to_cyr">Latin → Cyrillic</string>
     <string name="autocorrect_label">Autocorrect</string>
     <string name="cd_toggle_autocorrect">Toggle word autocorrect</string>
+    <string name="cd_scan_text">Scan text from image</string>
+    <string name="ocr_source_title">Recognize text from</string>
+    <string name="ocr_take_photo">Take photo</string>
+    <string name="ocr_choose_gallery">Choose from gallery</string>
+    <string name="ocr_processing">Recognizing text…</string>
+    <string name="ocr_no_text_found">No readable text found in image</string>
+    <string name="ocr_error_image_decode">Could not open the selected image</string>
+    <string name="ocr_error_generic">Failed to recognize text from image</string>
+    <string name="ocr_highlight_title">Highlight text</string>
+    <string name="ocr_highlight_hint">Drag corners to select the text area</string>
+    <string name="ocr_highlight_reset">Select full image</string>
+    <string name="ocr_recognize_action">Recognize</string>
 </resources>

@@ -17,6 +17,7 @@ ksp = "2.3.6"
 
 coreSplashScreen = "1.0.1"
 profileinstaller = "1.4.1"
+tesseract4android = "4.9.0"
 
 [libraries]
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "coreSplashScreen" }
@@ -43,6 +44,7 @@ androidx-material3-android = { group = "androidx.compose.material3", name = "mat
 screengrab = { module = "tools.fastlane:screengrab", version.ref = "screengrab" }
 androidx-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version = "1.3.3" }
+tesseract4android-openmp = { module = "cz.adaptech.tesseract4android:tesseract4android-openmp", version.ref = "tesseract4android" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

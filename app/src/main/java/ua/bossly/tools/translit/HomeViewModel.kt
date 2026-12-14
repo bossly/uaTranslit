@@ -1,6 +1,7 @@
 package ua.bossly.tools.translit
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -20,12 +21,18 @@ import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import ua.bossly.tools.translit.data.TransliterationHistory
 import ua.bossly.tools.translit.data.TransliterationRepository
+import ua.bossly.tools.translit.ocr.NormalizedRect
+import ua.bossly.tools.translit.ocr.OcrErrorReason
+import ua.bossly.tools.translit.ocr.OcrResult
+import ua.bossly.tools.translit.ocr.TextRecognizer
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class HomeViewModel(private val repository: TransliterationRepository) : ViewModel() {
     sealed class UiEvent {
         object SaveSuccess : UiEvent()
         object AlreadyExists : UiEvent()
+        object OcrEmptyText : UiEvent()
+        data class OcrError(val reason: OcrErrorReason) : UiEvent()
     }
 
     private data class TransformRequest(
@@ -45,10 +52,13 @@ class HomeViewModel(private val repository: TransliterationRepository) : ViewMod
     val typesState: StateFlow<List<TransformType>> = _typesState.asStateFlow()
 
     private val _inputText = MutableStateFlow("")
+    val inputText: StateFlow<String> = _inputText.asStateFlow()
     private val _selectedType = MutableStateFlow<TransformType?>(null)
     private val _manualDirection = MutableStateFlow<TranslitDirection?>(null)
     private val _autocorrectEnabled = MutableStateFlow(true)
     val autocorrectEnabled: StateFlow<Boolean> = _autocorrectEnabled.asStateFlow()
+    private val _isOcrProcessing = MutableStateFlow(false)
+    val isOcrProcessing: StateFlow<Boolean> = _isOcrProcessing.asStateFlow()
 
     val effectiveDirection: StateFlow<TranslitDirection> = combine(
         _inputText,
@@ -131,6 +141,33 @@ class HomeViewModel(private val repository: TransliterationRepository) : ViewMod
             _manualDirection.value = null
         }
         _inputText.value = text
+    }
+
+    fun recognizeTextFromImage(
+        uri: Uri,
+        recognizer: TextRecognizer,
+        cropRect: NormalizedRect? = null,
+        onTextRecognized: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        if (_isOcrProcessing.value) return
+        viewModelScope.launch {
+            _isOcrProcessing.value = true
+            try {
+                when (val result = recognizer.recognize(uri, cropRect)) {
+                    is OcrResult.Success -> {
+                        _manualDirection.value = null
+                        _inputText.value = result.text
+                        onTextRecognized(result.text)
+                    }
+                    is OcrResult.EmptyText -> _uiEvent.emit(UiEvent.OcrEmptyText)
+                    is OcrResult.Error -> _uiEvent.emit(UiEvent.OcrError(result.reason))
+                }
+            } finally {
+                _isOcrProcessing.value = false
+                onComplete()
+            }
+        }
     }
 
     fun updateSelectedType(type: TransformType) {
