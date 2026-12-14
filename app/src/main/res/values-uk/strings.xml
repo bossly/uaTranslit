@@ -30,4 +30,16 @@
     <string name="direction_lat_to_cyr">Латиниця → Кирилиця</string>
     <string name="autocorrect_label">Автовиправлення</string>
     <string name="cd_toggle_autocorrect">Увімкнути або вимкнути автовиправлення слів</string>
+    <string name="cd_scan_text">Розпізнати текст із зображення</string>
+    <string name="ocr_source_title">Розпізнати текст з</string>
+    <string name="ocr_take_photo">Зробити фото</string>
+    <string name="ocr_choose_gallery">Вибрати з галереї</string>
+    <string name="ocr_processing">Розпізнавання тексту…</string>
+    <string name="ocr_no_text_found">Не вдалося знайти текст на зображенні</string>
+    <string name="ocr_error_image_decode">Не вдалося відкрити вибране зображення</string>
+    <string name="ocr_error_generic">Помилка розпізнавання тексту</string>
+    <string name="ocr_highlight_title">Виділіть текст</string>
+    <string name="ocr_highlight_hint">Перетягніть кути, щоб виділити область тексту</string>
+    <string name="ocr_highlight_reset">Виділити все зображення</string>
+    <string name="ocr_recognize_action">Розпізнати</string>
 </resources>

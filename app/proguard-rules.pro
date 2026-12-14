@@ -8,6 +8,10 @@
 # Preserve Kotlin CSV parser classes
 -keep class com.github.doyaaaaaken.kotlincsv.** { *; }
 
+# Preserve Tesseract4Android & Leptonica JNI bindings
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }
+
 # Preserve line number information for crash logs
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

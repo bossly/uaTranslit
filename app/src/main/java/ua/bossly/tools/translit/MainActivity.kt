@@ -17,9 +17,13 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,8 +48,11 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Spellcheck
 import androidx.compose.material.icons.filled.Star
@@ -61,8 +68,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -100,14 +110,21 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.text.HtmlCompat
 import androidx.lifecycle.ViewModelProvider
+import kotlinx.coroutines.flow.MutableStateFlow
 import ua.bossly.tools.translit.data.AppDatabase
 import ua.bossly.tools.translit.data.TransliterationHistory
 import ua.bossly.tools.translit.data.TransliterationRepository
+import ua.bossly.tools.translit.ocr.OcrErrorReason
+import ua.bossly.tools.translit.ocr.TesseractTextRecognizer
+import ua.bossly.tools.translit.ui.components.OcrHighlightDialog
 import ua.bossly.tools.translit.ui.components.TranslitTextField
 import ua.bossly.tools.translit.ui.theme.UaTranslitTheme
+import java.io.File
 
 /**
  * Converts a [Spanned] into an [AnnotatedString] trying to keep as much formatting as possible.
@@ -159,6 +176,13 @@ class MainActivity : ComponentActivity() {
 
     private val database by lazy { AppDatabase.getDatabase(applicationContext) }
     private val repository by lazy { TransliterationRepository(database.transliterationDao()) }
+    private val incomingImageUri = MutableStateFlow<Uri?>(null)
+
+    private data class InitialIntentData(
+        val text: String = "",
+        val feature: String = "",
+        val imageUri: Uri? = null
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -178,9 +202,12 @@ class MainActivity : ComponentActivity() {
 
         // Handle App Actions and deep links
         val initialData = handleIntent(intent)
+        if (initialData.imageUri != null) {
+            incomingImageUri.value = initialData.imageUri
+        }
 
         // Immediately trigger background CSV rule pre-warming in parallel with Compose setContent initialization
-        viewModel.loadTypesAsync(applicationContext, initialData.second)
+        viewModel.loadTypesAsync(applicationContext, initialData.feature)
 
         setContent {
             UaTranslitTheme {
@@ -195,13 +222,20 @@ class MainActivity : ComponentActivity() {
                         val message = when (event) {
                             is HomeViewModel.UiEvent.SaveSuccess -> appContext.getString(R.string.saved_success)
                             is HomeViewModel.UiEvent.AlreadyExists -> appContext.getString(R.string.already_exists)
+                            is HomeViewModel.UiEvent.OcrEmptyText -> appContext.getString(R.string.ocr_no_text_found)
+                            is HomeViewModel.UiEvent.OcrError -> when (event.reason) {
+                                OcrErrorReason.IMAGE_DECODE_FAILED -> appContext.getString(R.string.ocr_error_image_decode)
+                                OcrErrorReason.ENGINE_INIT_FAILED,
+                                OcrErrorReason.UNEXPECTED -> appContext.getString(R.string.ocr_error_generic)
+                            }
                         }
                         Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
                     }
                 }
                 var currentScreen by rememberSaveable { mutableStateOf("home") }
-                var activeText by rememberSaveable { mutableStateOf(initialData.first) }
+                var activeText by rememberSaveable { mutableStateOf(initialData.text) }
                 var activeTypeName by rememberSaveable { mutableStateOf("") }
+                val sharedImageUri by incomingImageUri.collectAsState()
 
                 BackHandler(enabled = currentScreen != "home") {
                     currentScreen = "home"
@@ -213,7 +247,9 @@ class MainActivity : ComponentActivity() {
                         onNavigateToHistory = { currentScreen = "history" },
                         initialText = activeText,
                         initialTypeName = activeTypeName,
-                        initialFeature = initialData.second,
+                        initialFeature = initialData.feature,
+                        sharedImageUri = sharedImageUri,
+                        onSharedImageConsumed = { incomingImageUri.value = null },
                         onTextChange = { activeText = it },
                         onTypeChange = { activeTypeName = it.name }
                     )
@@ -238,22 +274,35 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         // Handle new intent data if needed
         val intentData = handleIntent(intent)
+        if (intentData.imageUri != null) {
+            incomingImageUri.value = intentData.imageUri
+        }
         Log.d(
             TAG,
-            "New intent received with text: ${intentData.first}, feature: ${intentData.second}"
+            "New intent received with text: ${intentData.text}, feature: ${intentData.feature}, imageUri: ${intentData.imageUri}"
         )
     }
 
-    private fun handleIntent(intent: Intent): Pair<String, String> {
+    private fun handleIntent(intent: Intent): InitialIntentData {
         var initialText = ""
         var feature = ""
+        var imageUri: Uri? = null
 
         when (intent.action) {
             Intent.ACTION_SEND -> {
-                // Handle shared text
-                if (intent.type == "text/plain") {
-                    initialText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
-                    Log.d(TAG, "Received shared text: $initialText")
+                when {
+                    intent.type == "text/plain" -> {
+                        initialText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
+                        Log.d(TAG, "Received shared text: $initialText")
+                    }
+                    intent.type?.startsWith("image/") == true -> {
+                        imageUri = IntentCompat.getParcelableExtra(
+                            intent,
+                            Intent.EXTRA_STREAM,
+                            Uri::class.java
+                        )
+                        Log.d(TAG, "Received shared image: $imageUri")
+                    }
                 }
             }
             Intent.ACTION_VIEW -> {
@@ -282,7 +331,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        return Pair(initialText, feature)
+        return InitialIntentData(
+            text = initialText,
+            feature = feature,
+            imageUri = imageUri
+        )
     }
 }
 
@@ -294,10 +347,16 @@ fun HomeView(
     initialText: String,
     initialTypeName: String = "",
     initialFeature: String,
+    sharedImageUri: Uri? = null,
+    onSharedImageConsumed: () -> Unit = {},
     onTextChange: (String) -> Unit = {},
     onTypeChange: (TransformType) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val textRecognizer = remember(context) { TesseractTextRecognizer(context) }
+    var pendingHighlightUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingTempFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+
     LaunchedEffect(context, initialTypeName) {
         viewModel.loadTypesAsync(context, initialTypeName)
     }
@@ -306,10 +365,18 @@ fun HomeView(
             viewModel.updateInput(initialText)
         }
     }
+    LaunchedEffect(sharedImageUri) {
+        val uri = sharedImageUri ?: return@LaunchedEffect
+        pendingHighlightUri = uri
+        pendingTempFilePath = null
+        onSharedImageConsumed()
+    }
+
     val types by viewModel.typesState.collectAsState()
     val outputText by viewModel.outputText.collectAsState()
     val direction by viewModel.effectiveDirection.collectAsState()
     val autocorrectEnabled by viewModel.autocorrectEnabled.collectAsState()
+    val isOcrProcessing by viewModel.isOcrProcessing.collectAsState()
 
     ReportDrawnWhen { types.isNotEmpty() }
     HomeContent(
@@ -320,9 +387,14 @@ fun HomeView(
         outputText = outputText,
         direction = direction,
         autocorrectEnabled = autocorrectEnabled,
+        isOcrProcessing = isOcrProcessing,
         onNavigateToHistory = onNavigateToHistory,
         onSaveToHistory = { input, output, type -> viewModel.saveToHistory(input, output, type) },
         onShare = { text -> share(text, context) },
+        onImageSelected = { uri, tempFilePath ->
+            pendingHighlightUri = uri
+            pendingTempFilePath = tempFilePath
+        },
         onTextChange = { text ->
             viewModel.updateInput(text)
             onTextChange(text)
@@ -340,6 +412,30 @@ fun HomeView(
             viewModel.setAutocorrectEnabled(enabled)
         }
     )
+
+    val highlightUri = pendingHighlightUri
+    if (highlightUri != null) {
+        OcrHighlightDialog(
+            uri = highlightUri,
+            onDismiss = {
+                pendingTempFilePath?.let { File(it).delete() }
+                pendingHighlightUri = null
+                pendingTempFilePath = null
+            },
+            onConfirm = { cropRect ->
+                val tempPath = pendingTempFilePath
+                pendingHighlightUri = null
+                pendingTempFilePath = null
+                viewModel.recognizeTextFromImage(
+                    uri = highlightUri,
+                    recognizer = textRecognizer,
+                    cropRect = cropRect,
+                    onTextRecognized = onTextChange,
+                    onComplete = { tempPath?.let { File(it).delete() } }
+                )
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -352,9 +448,11 @@ fun HomeContent(
     outputText: String,
     direction: TranslitDirection = TranslitDirection.CYRILLIC_TO_LATIN,
     autocorrectEnabled: Boolean = true,
+    isOcrProcessing: Boolean = false,
     onNavigateToHistory: () -> Unit,
     onSaveToHistory: (String, String, TransformType) -> Unit,
     onShare: (String) -> Unit,
+    onImageSelected: (Uri, String?) -> Unit = { _, _ -> },
     onTextChange: (String) -> Unit = {},
     onTypeChange: (TransformType) -> Unit = {},
     onSwapDirection: () -> String = { initialText },
@@ -364,6 +462,36 @@ fun HomeContent(
     val clipboardCopiedMessage = stringResource(R.string.clipboard_copied)
     var inputText by rememberSaveable { mutableStateOf(initialText) }
     var expanded by remember { mutableStateOf(false) }
+    var showOcrSourceSheet by remember { mutableStateOf(false) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onImageSelected(uri, null)
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val path = pendingCameraFilePath
+        pendingCameraFilePath = null
+        if (path != null) {
+            val file = File(path)
+            if (success && file.exists()) {
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file
+                )
+                onImageSelected(uri, path)
+            } else {
+                file.delete()
+            }
+        }
+    }
     var selectedItem by remember(types, initialTypeName) {
         mutableStateOf(
             if (types.isNotEmpty()) {
@@ -513,15 +641,27 @@ fun HomeContent(
                     },
                     label = inputLabel,
                     trailingIcon = {
-                        if (inputText.isNotEmpty()) {
-                            IconButton(onClick = {
-                                inputText = ""
-                                onTextChange("")
-                            }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { showOcrSourceSheet = true },
+                                enabled = !isOcrProcessing,
+                                modifier = Modifier.testTag("ocr_button")
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = stringResource(R.string.cd_clear_input)
+                                    imageVector = Icons.Default.DocumentScanner,
+                                    contentDescription = stringResource(R.string.cd_scan_text)
                                 )
+                            }
+                            if (inputText.isNotEmpty()) {
+                                IconButton(onClick = {
+                                    inputText = ""
+                                    onTextChange("")
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Clear,
+                                        contentDescription = stringResource(R.string.cd_clear_input)
+                                    )
+                                }
                             }
                         }
                     }
@@ -580,6 +720,22 @@ fun HomeContent(
                                     modifier = Modifier.size(FilterChipDefaults.IconSize)
                                 )
                             }
+                        )
+                    }
+                }
+
+                if (isOcrProcessing) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ocr_progress"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = stringResource(R.string.ocr_processing),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -661,6 +817,64 @@ fun HomeContent(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showOcrSourceSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showOcrSourceSheet = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.ocr_source_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.ocr_take_photo)) },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.PhotoCamera,
+                            contentDescription = null
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            showOcrSourceSheet = false
+                            val dir = File(context.cacheDir, "ocr_images").apply { mkdirs() }
+                            val photoFile = File.createTempFile("ocr_", ".jpg", dir)
+                            pendingCameraFilePath = photoFile.absolutePath
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                photoFile
+                            )
+                            cameraLauncher.launch(uri)
+                        }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.ocr_choose_gallery)) },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.PhotoLibrary,
+                            contentDescription = null
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            showOcrSourceSheet = false
+                            galleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                )
             }
         }
     }

@@ -68,6 +68,7 @@ dependencies {
 
     // 3rd party
     implementation(libs.kotlin.csv.jvm)
+    implementation(libs.tesseract4android.openmp)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
